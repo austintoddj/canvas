@@ -1,6 +1,7 @@
 name: dependabot-automerge
-# pull_request_target runs this default-branch file. Do not check out the pull request.
-on: pull_request_target
+# Fork pull requests get a read-only token and no secrets on pull_request.
+# Dependabot pull requests get the permissions this file requests.
+on: pull_request
 
 permissions:
   contents: write
@@ -8,7 +9,7 @@ permissions:
 
 jobs:
   automerge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'austintoddj/canvas'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
