@@ -31,7 +31,7 @@ final class PostLifecycleEvents
             event(self::toDomainEvent($event, $post));
         }
 
-        if ($deleted || $after === null) {
+        if ($deleted) {
             return;
         }
 
