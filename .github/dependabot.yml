@@ -7,6 +7,9 @@ updates:
       day: monday
       time: "06:00"
       timezone: America/Chicago
+    # Version updates always fail CI: Canvas commits compiled resources/dist.
+    # Limit 0 disables weekly npm version PRs; security updates still use this entry.
+    open-pull-requests-limit: 0
     cooldown:
       default-days: 5
     groups:
