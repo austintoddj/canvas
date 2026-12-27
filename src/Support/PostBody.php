@@ -221,8 +221,10 @@ final class PostBody
 
     /**
      * Some libxml2 builds stop reading a start tag at a solidus, and they keep
-     * an abruptly closed comment open. Browsers do neither. Returning the
-     * original string in those cases stores the handlers libxml never saw.
+     * an abruptly closed comment open. Browsers do neither. An end tag with
+     * attributes, and markup inside an iframe, are also read differently by a
+     * browser. Returning the original string in those cases stores the
+     * handlers libxml never saw.
      */
     private static function rawHtmlIsReturnable(string $html): bool
     {
@@ -261,13 +263,9 @@ final class PostBody
             }
 
             if ($character === '/') {
-                $end = strpos($html, '>', $i);
-
-                if ($end === false) {
+                if (! self::consumeEndTag($html, $i)) {
                     return false;
                 }
-
-                $i = $end + 1;
 
                 continue;
             }
@@ -276,12 +274,120 @@ final class PostBody
                 continue;
             }
 
-            if (! self::consumeStartTag($html, $i)) {
+            $tag = '';
+
+            if (! self::consumeStartTag($html, $i, $tag)) {
+                return false;
+            }
+
+            if ($tag === 'iframe' && ! self::iframeTextIsReturnable($html, $i)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * A browser reads attributes on an end tag, so a ">" inside a quoted value
+     * does not end the tag. Only the name and whitespace may appear here.
+     * $i is the "/" that opens the end tag.
+     */
+    private static function consumeEndTag(string $html, int &$i): bool
+    {
+        $length = strlen($html);
+        $i++;
+
+        if ($i >= $length || ! self::isNameStart($html[$i])) {
+            $end = strpos($html, '>', $i);
+
+            if ($end === false) {
+                return false;
+            }
+
+            $i = $end + 1;
+
+            return true;
+        }
+
+        while ($i < $length && ! self::isWhitespace($html[$i]) && $html[$i] !== '>') {
+            if ($html[$i] === '/') {
+                return false;
+            }
+
+            $i++;
+        }
+
+        while ($i < $length && self::isWhitespace($html[$i])) {
+            $i++;
+        }
+
+        if ($i >= $length || $html[$i] !== '>') {
+            return false;
+        }
+
+        $i++;
+
+        return true;
+    }
+
+    /**
+     * A browser treats iframe contents as text until the first "</iframe",
+     * even inside an attribute or a comment. Any "<" in that text can start
+     * markup the browser sees and libxml does not. $i is just after the
+     * iframe start tag.
+     */
+    private static function iframeTextIsReturnable(string $html, int &$i): bool
+    {
+        $length = strlen($html);
+        $contentStart = $i;
+
+        while ($i < $length) {
+            $close = stripos($html, '</iframe', $i);
+
+            if ($close === false) {
+                $i = $length;
+
+                return ! str_contains(substr($html, $contentStart), '<');
+            }
+
+            $after = $close + 8;
+            $next = $after < $length ? $html[$after] : '';
+
+            if ($next !== '' && ! self::isWhitespace($next) && $next !== '/' && $next !== '>') {
+                $i = $after;
+
+                continue;
+            }
+
+            if (str_contains(substr($html, $contentStart, $close - $contentStart), '<')) {
+                return false;
+            }
+
+            $i = $after;
+
+            while ($i < $length && self::isWhitespace($html[$i])) {
+                $i++;
+            }
+
+            if ($i < $length && $html[$i] === '/') {
+                $i++;
+
+                while ($i < $length && self::isWhitespace($html[$i])) {
+                    $i++;
+                }
+            }
+
+            if ($i >= $length || $html[$i] !== '>') {
+                return false;
+            }
+
+            $i++;
+
+            return true;
+        }
+
+        return ! str_contains(substr($html, $contentStart), '<');
     }
 
     private static function consumeDeclaration(string $html, int &$i): bool
@@ -316,7 +422,7 @@ final class PostBody
         return false;
     }
 
-    private static function consumeStartTag(string $html, int &$i): bool
+    private static function consumeStartTag(string $html, int &$i, string &$tag): bool
     {
         $length = strlen($html);
         $start = $i;
@@ -643,7 +749,10 @@ final class PostBody
                 continue;
             }
 
-            self::rebuildChildren($child, $element);
+            if ($tag !== 'iframe') {
+                self::rebuildChildren($child, $element);
+            }
+
             $target->appendChild($element);
         }
     }

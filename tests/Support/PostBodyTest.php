@@ -172,3 +172,78 @@ it('cleans stored post and pending bodies on read and write', function (): void 
 
     expect($revision->fresh()->body)->not->toContain('javascript:');
 });
+
+it('does not keep script hidden by end tag attributes or iframe text', function (): void {
+    // Regression: GHSA-h279-w4f6-fw5v — end tags with attributes, and iframe
+    // contents, are read differently by a browser than by libxml and the scanner.
+    $payloads = [
+        '<p>x</p a="><img alt=\'"><img src=x onerror="document.title=1">\'>',
+        '<iframe src="https://example.test/"><p title="</iframe><img src=x onerror=document.title=1>">y</p></iframe>',
+        '<div>x</div a="><img alt=\'"><img src=x onerror="document.title=1">\'>',
+        '<iframe src="https://example.test/"><p title=\'</iframe><img src=x onerror=document.title=1>\'>y</p></iframe>',
+        '<iframe src="https://example.test/"><!--</iframe><img src=x onerror=document.title=1>--></iframe>',
+    ];
+
+    foreach ($payloads as $payload) {
+        $clean = PostBody::clean($payload);
+
+        expect($clean)->not->toBe($payload)
+            ->and($clean)->not->toContain('<img src=x onerror')
+            ->and(PostBody::clean($clean))->toBe($clean);
+    }
+});
+
+it('keeps safe iframes, plain end tags, and editor html byte-identical', function (): void {
+    // Regression: GHSA-h279-w4f6-fw5v — safe markup stays unchanged.
+    $youtube = '<div data-youtube-video=""><iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0" class="canvas-post-body-youtube-iframe" title="YouTube video" width="640" height="360" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen="true" referrerpolicy="strict-origin-when-cross-origin" frameborder="0"></iframe></div>';
+    $vimeo = '<div data-canvas-iframe="" data-src="https://player.vimeo.com/video/22439234" data-layout="video" class="canvas-post-body-iframe canvas-post-body-iframe--video"><iframe src="https://player.vimeo.com/video/22439234" title="Embedded content" loading="lazy" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe></div>';
+
+    $samples = [
+        '<p>Hello</p>',
+        '<p>Hello</p >',
+        '<div>Hi</div>',
+        '<p>One</p><p>Two</p>',
+        $youtube,
+        $vimeo,
+        '<iframe src="https://example.test/">fallback text</iframe>',
+        '<img src="/storage/a.png" />',
+        '<!-- note --><p>Hi</p>',
+        '<br/>',
+    ];
+
+    foreach ($samples as $sample) {
+        expect(PostBody::clean($sample))->toBe($sample);
+    }
+});
+
+it('drops iframe fallback children when the body is rebuilt', function (): void {
+    // Regression: GHSA-h279-w4f6-fw5v — rebuilt iframe output must not keep children.
+    $clean = PostBody::clean('<iframe src="https://example.test/"><p>fallback</p></iframe>');
+
+    expect($clean)->toContain('https://example.test/')
+        ->and($clean)->not->toContain('fallback')
+        ->and($clean)->not->toContain('<p>');
+});
+
+it('rebuilds odd end tags and iframe endings without keeping a handler', function (): void {
+    // Regression: GHSA-h279-w4f6-fw5v — end-tag and iframe scanner branches.
+    $samples = [
+        '</>',
+        '</ p>',
+        '</',
+        '</p',
+        '<p>x</p/>',
+        '<iframe src="https://example.test/">plain text',
+        '<iframe src="https://example.test/"><p>x',
+        '<iframe src="https://example.test/"></iframefoo>after</iframe>',
+        '<iframe src="https://example.test/"></iframe />',
+        '<iframe src="https://example.test/"></iframe',
+        '<iframe src="https://example.test/"></iframe a="x">',
+    ];
+
+    foreach ($samples as $sample) {
+        $clean = PostBody::clean($sample);
+        expect($clean)->toBeString()
+            ->and(PostBody::clean($clean))->toBe($clean);
+    }
+});
